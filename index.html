@@ -68,6 +68,15 @@ button:disabled{opacity:.45;cursor:default}
 .src{display:block;color:var(--soft);font-size:15px;margin-top:2px}
 .big{font:600 24px/1.3 var(--serif);color:var(--text)}
 .final{border:1.5px solid var(--line);background:var(--panel);border-radius:18px;padding:22px;display:grid;gap:12px;justify-items:start;width:100%;text-align:left}
+.extra{display:flex;justify-content:space-between;align-items:center;gap:14px;text-align:left;width:100%;border:1.5px solid var(--two);border-radius:16px;padding:16px;margin-top:8px}
+.extra b,.places b{font:600 19px/1.3 var(--serif)}
+.tag{color:var(--two);font-weight:600;white-space:nowrap}
+.places{margin:0;padding:0 0 0 28px;display:grid;gap:16px}
+.places li::marker{color:var(--soft)}
+.src.in{display:inline}
+.why{color:var(--two)}
+.own{display:flex;align-items:center;gap:10px;font-family:var(--serif);margin-top:12px}
+.own .chip{font-family:var(--sans)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -79,7 +88,7 @@ button:disabled{opacity:.45;cursor:default}
 "use strict";
 const app = document.getElementById("app"), cfg = window.GAME_CONFIG || {};
 const IDLE_MS = 10 * 60 * 1000;
-let token = null, S = null, idle = null, busy = false;
+let token = null, S = null, T = null, idle = null, busy = false;
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const $ = s => app.querySelector(s);
@@ -109,7 +118,7 @@ async function act(fn) {            // one request at a time, errors shown in pl
   catch (e) { const el = $(".err"); if (e.message !== "handled" && el) el.textContent = e.message; }
   finally { busy = false; }
 }
-const load = async () => { S = await rpc("state", { p_token: token }); };
+const load = async () => { [S, T] = await Promise.all([rpc("state", { p_token: token }), rpc("t_state", { p_token: token })]); };
 
 function show(html, focus = true) {
   document.onkeydown = null;
@@ -125,7 +134,7 @@ const bar = (left = "") => `<div class="bar"><div>${left}</div><button id="lock"
 const bindBar = () => on("#lock", () => { const t = token; lock(); if (t) rpc("logout", { p_token: t }).catch(() => {}); });
 
 function lock(msg = "") {
-  token = null; S = null; clearTimeout(idle);
+  token = null; S = null; T = null; clearTimeout(idle);
   show(`<div class="stack centre" style="padding-top:8vh">${rings(0, 0, 24)}
     <h1>The Private Game</h1><p>Who's playing?</p>
     <div class="who"><button data-p="1">Player 1</button><button data-p="2">Player 2</button></div>
@@ -195,45 +204,116 @@ function home() {
       return `<button data-r="${r.id}"><b>${esc(r.name)}</b><span>${n === qs.length ? "Done" : n + " of " + qs.length}</span></button>`; }).join("")}</div>
     <p class="err" role="alert"></p>
     ${left ? `<button class="main" id="go">${started ? "Carry on" : "Start"}</button>`
-      : `<p>Every question is answered. You can still change them, but not once you've locked them in.</p><button class="main" id="submit">Lock in my answers</button>`}</div>`);
-  bindBar();
+      : `<p>Every question is answered. You can still change them, but not once you've locked them in.</p><button class="main" id="submit">Lock in my answers</button>`}${extra()}</div>`);
+  bindBar(); bindExtra();
   on("[data-r]", b => { const qs = inRound(+b.dataset.r); question(S.questions.indexOf(qs.find(q => !q.answered) || qs[0])); });
   on("#go", () => question(S.questions.findIndex(q => !q.answered)));
   on("#submit", () => act(async () => { await rpc("submit", { p_token: token }); await load(); home(); }));
 }
 function question(i) {
-  const q = S.questions[i], r = S.rounds.find(x => x.id === q.round), qs = inRound(r.id), at = qs.indexOf(q);
+  const q = S.questions[i], r = S.rounds.find(x => x.id === q.round), next = S.questions[i + 1];
+  // Finishing a round, or changing an old answer with nothing left, returns to the list.
+  ask({ q, group: inRound(r.id), title: r.name, blurb: r.blurb, fn: "answer", home,
+    next: () => next && (next.round === q.round || S.questions.some(x => !x.answered) && !next.answered) ? question(i + 1) : home(),
+    prev: i ? () => question(i - 1) : null });
+}
+function tQuestion(i) {
+  const q = T.questions[i], next = T.questions[i + 1];
+  ask({ q, group: T.questions.filter(x => x.section === q.section), title: "Transformation", blurb: q.section, fn: "t_answer", home: transformation,
+    next: () => next && T.questions.some(x => !x.answered) ? tQuestion(i + 1) : transformation(),
+    prev: i ? () => tQuestion(i - 1) : null });
+}
+function ask({ q, group, title, blurb, fn, home, next, prev }) {
+  const at = group.indexOf(q);
   show(`${bar(`<button id="home">All rounds</button>`)}<div class="stack">
-    <div class="track" role="img" aria-label="Question ${at + 1} of ${qs.length}">${qs.map((x, n) => `<i class="${n === at ? "now" : x.answered ? "done" : ""}"></i>`).join("")}</div>
-    <div><div class="round">${esc(r.name)}</div><p>${esc(r.blurb)}</p></div>
+    <div class="track" role="img" aria-label="Question ${at + 1} of ${group.length}">${group.map((x, n) => `<i class="${n === at ? "now" : x.answered ? "done" : ""}"></i>`).join("")}</div>
+    <div><div class="round">${esc(title)}</div><p>${esc(blurb)}</p></div>
     <h2>${esc(q.body)}</h2>
     <div class="opts">${q.options.map((o, n) => `<button class="opt ${q.answered && q.choice === n ? "sel" : ""}" aria-pressed="${q.answered && q.choice === n}" data-o="${n}">${esc(o)}</button>`).join("")}</div>
     <p class="err" role="alert"></p>
-    <div class="nav"><button class="quiet" id="prev" ${i ? "" : "disabled"}>Previous</button>
+    <div class="nav"><button class="quiet" id="prev" ${prev ? "" : "disabled"}>Previous</button>
       <button class="quiet" id="pass">${q.answered && q.choice == null ? "Passed" : "Pass on this one"}</button></div></div>`);
+  if (fn === "t_answer") $("#home").textContent = "Transformation";
   bindBar();
   const save = c => act(async () => {
-    await rpc("answer", { p_token: token, p_question: q.id, p_choice: c });
+    await rpc(fn, { p_token: token, p_question: q.id, p_choice: c });
     q.answered = true; q.choice = c;
-    // Finishing a round, or changing an old answer with nothing left, returns to the list.
-    const next = S.questions[i + 1];
-    if (next && (next.round === q.round || S.questions.some(x => !x.answered) && !next.answered)) question(i + 1); else home();
+    next();
   });
   on("[data-o]", b => { app.querySelectorAll(".opt").forEach(o => o.classList.toggle("sel", o === b)); save(+b.dataset.o); });
   on("#pass", () => save(null));
-  on("#prev", () => question(i - 1));
+  if (prev) on("#prev", prev);
   on("#home", home);
 }
+
+// ---------------------------------------------------------------- Transformation
+const extra = () => { const n = T.questions.filter(q => q.answered).length;
+  const s = T.revealed ? "See your matches" : T.submitted ? "Locked in" : n ? `${n} of ${T.questions.length}` : "New";
+  return `<button class="extra" id="extra"><span><b>Transformation</b><span class="src">Which county should the two of you live in?</span></span><span class="tag">${s}</span></button>`; };
+const bindExtra = () => on("#extra", transformation);
+function transformation() {
+  if (T.revealed) return matches();
+  const top = `${bar(`<button id="back">Main game</button>`)}`, sections = [...new Set(T.questions.map(q => q.section))];
+  if (T.submitted) {
+    show(`${top}<div class="stack centre" style="padding-top:8vh">${rings(S.player === 1, S.player === 2, 44)}
+      <h1>Locked in</h1><p>Your matches appear once ${esc(S.partner)} has finished Transformation too.</p>
+      <p class="err" role="alert"></p><button class="main" id="check">Check again</button></div>`);
+    on("#check", () => act(async () => { await load(); T.revealed ? matches() : $(".err").textContent = S.partner + " hasn't finished yet."; }));
+  } else {
+    const left = T.questions.filter(q => !q.answered).length, started = left < T.questions.length;
+    show(`${top}<div class="stack"><h1>Transformation</h1>
+      <p>${T.questions.length} questions to find the English, Welsh, Scottish or Irish county that suits you. When you've both locked in, you'll each get a top five and one to share.${T.partner_submitted ? ` ${esc(S.partner)} has finished.` : ""}</p>
+      <div class="list">${sections.map((s, i) => { const qs = T.questions.filter(q => q.section === s), n = qs.filter(q => q.answered).length;
+        return `<button data-s="${i}"><b>${esc(s)}</b><span>${n === qs.length ? "Done" : n + " of " + qs.length}</span></button>`; }).join("")}</div>
+      <p class="err" role="alert"></p>
+      ${left ? `<button class="main" id="go">${started ? "Carry on" : "Start"}</button>`
+        : `<p>Every question is answered. You can still change them, but not once you've locked them in.</p><button class="main" id="submit">Lock in my answers</button>`}</div>`);
+    on("[data-s]", b => { const qs = T.questions.filter(q => q.section === sections[+b.dataset.s]); tQuestion(T.questions.indexOf(qs.find(q => !q.answered) || qs[0])); });
+    on("#go", () => tQuestion(T.questions.findIndex(q => !q.answered)));
+    on("#submit", () => act(async () => { await rpc("t_submit", { p_token: token }); await load(); transformation(); }));
+  }
+  bindBar();
+  on("#back", home);
+}
+const listed = w => w.length > 1 ? w.slice(0, -1).join(", ") + " and " + w[w.length - 1] : w[0];
+function matches() {
+  const place = (p, i) => `<li><div><b>${esc(p.name)}</b> <span class="src in">${esc(p.nation)}</span><p>${esc(p.blurb)}</p>${p.why ? `<p class="why">For ${esc(listed(p.why))}</p>` : ""}</div></li>`;
+  const [first, ...rest] = T.together;
+  show(`${bar(`<button id="back">Main game</button>`)}<div class="stack">${rings(1, 1, 16)}
+    ${first ? `<div class="centre stack"><div class="round">Your best match together</div><h1>${esc(first.name)}, ${esc(first.nation)}</h1>
+      <p>${esc(first.blurb)}</p>${first.why ? `<p class="why">For ${esc(listed(first.why))}</p>` : ""}</div>
+      <h2>Also good for you both</h2><ol class="places" start="2">${rest.map(place).join("")}</ol>` : `<h1>No match, as you both passed on everything</h1>`}
+    ${[[true, T.my_top], [false, T.partner_top]].map(([m, l]) => `<h2 class="own">${chip(m)} Top five</h2><ol class="places">${l.map(place).join("") || "<p>Passed on everything</p>"}</ol>`).join("")}
+    <p>County profiles are rough judgements, just for fun. Visit before you pack.</p>
+    <button class="main" id="cmp">Compare your answers</button></div>`);
+  bindBar();
+  on("#back", home);
+  on("#cmp", () => tCompare(0));
+}
+function tCompare(i) {
+  const sections = [...new Set(T.questions.map(q => q.section))], next = sections[i + 1];
+  show(`${bar(`<button id="back">Matches</button>`)}<div class="stack"><h1>${esc(sections[i])}</h1>
+    ${answers(T.questions.filter(q => q.section === sections[i]))}
+    <button class="main" id="next">${next ? "Next: " + esc(next) : "Back to your matches"}</button></div>`);
+  bindBar();
+  on("#back", matches);
+  on("#next", () => next ? tCompare(i + 1) : matches());
+}
+
 function waiting() {
   const one = S.player === 1;
   show(`${bar()}<div class="stack centre" style="padding-top:8vh">${rings(one, !one, 44)}
     <h1>Locked in</h1><p>Your answers stay hidden until ${esc(S.partner)} has finished too. Then you'll both see everything.</p>
-    <p class="err" role="alert"></p><button class="main" id="check">Check again</button></div>`);
-  bindBar();
+    <p class="err" role="alert"></p><button class="main" id="check">Check again</button>${extra()}</div>`);
+  bindBar(); bindExtra();
   on("#check", () => act(async () => { await load(); S.revealed ? home() : $(".err").textContent = S.partner + " hasn't finished yet."; }));
 }
 
 const chip = mine => { const n = mine ? S.player : 3 - S.player; return `<span class="chip c${n}">${esc(mine ? S.me : S.partner)}</span>`; };
+const say = (q, c) => c == null ? "Passed" : esc(q.options[c]);
+const answers = qs => `<div>${qs.map(q => `<div class="qa"><h3>${esc(q.body)}</h3>${isSame(q)
+  ? `<div class="ans same"><div><span class="chips">${chip(true)}${chip(false)}</span><span>${say(q, q.choice)}</span></div></div>`
+  : `<div class="ans"><div>${chip(true)}<span>${say(q, q.choice)}</span></div><div>${chip(false)}<span>${say(q, q.partner_choice)}</span></div></div>`}</div>`).join("")}</div>`;
 const isSame = q => q.choice != null && q.choice === q.partner_choice;
 function results() {
   const same = S.questions.filter(isSame).length;
@@ -242,18 +322,15 @@ function results() {
     <p>Open a round to see what you each said.</p>
     <div class="list">${S.rounds.map(r => `<button data-r="${r.id}"><b>${esc(r.name)}</b><span>${inRound(r.id).filter(isSame).length} the same</span></button>`).join("")}</div>
     <p class="err" role="alert"></p>
-    <button class="main" id="final">${S.final_choice == null ? "The final question" : "See your final answers"}</button></div>`);
-  bindBar();
+    <button class="main" id="final">${S.final_choice == null ? "The final question" : "See your final answers"}</button>${extra()}</div>`);
+  bindBar(); bindExtra();
   on("[data-r]", b => compare(+b.dataset.r));
   on("#final", () => S.final_choice == null ? final() : ending());
 }
 function compare(id) {
   const r = S.rounds.find(x => x.id === id), next = S.rounds[S.rounds.indexOf(r) + 1];
-  const say = (q, c) => c == null ? "Passed" : esc(q.options[c]);
   show(`${bar(`<button id="back">All rounds</button>`)}<div class="stack"><h1>${esc(r.name)}</h1>
-    <div>${inRound(id).map(q => `<div class="qa"><h3>${esc(q.body)}</h3>${isSame(q)
-      ? `<div class="ans same"><div><span class="chips">${chip(true)}${chip(false)}</span><span>${say(q, q.choice)}</span></div></div>`
-      : `<div class="ans"><div>${chip(true)}<span>${say(q, q.choice)}</span></div><div>${chip(false)}<span>${say(q, q.partner_choice)}</span></div></div>`}</div>`).join("")}</div>
+    ${answers(inRound(id))}
     <button class="main" id="next">${next ? "Next: " + esc(next.name) : S.final_choice == null ? "The final question" : "All rounds"}</button></div>`);
   bindBar();
   on("#back", results);
@@ -279,8 +356,8 @@ function ending() {
     <h1>Most grateful for</h1>
     <div class="final">${chip(true)}<p class="big">${esc(mine)}</p></div>
     ${both ? `<div class="final">${chip(false)}<p class="big">${esc(S.partner_final)}</p></div>`
-      : `<p>${esc(S.partner)}'s answer appears here once it's locked in.</p><p class="err" role="alert"></p><button class="main" id="check">Check again</button>`}</div>`);
-  bindBar();
+      : `<p>${esc(S.partner)}'s answer appears here once it's locked in.</p><p class="err" role="alert"></p><button class="main" id="check">Check again</button>`}${extra()}</div>`);
+  bindBar(); bindExtra();
   on("#back", results);
   on("#check", () => act(async () => { await load(); S.partner_final_done ? ending() : $(".err").textContent = S.partner + " hasn't answered yet."; }));
 }
