@@ -75,6 +75,8 @@ button:disabled{opacity:.45;cursor:default}
 .places li::marker{color:var(--soft)}
 .src.in{display:inline}
 .why{color:var(--two)}
+.out{padding:10px 0;font-size:15px}
+.gone{display:flex;justify-content:space-between;align-items:center;width:100%}
 .own{display:flex;align-items:center;gap:10px;font-family:var(--serif);margin-top:12px}
 .own .chip{font-family:var(--sans)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -276,19 +278,54 @@ function transformation() {
   on("#back", home);
 }
 const listed = w => w.length > 1 ? w.slice(0, -1).join(", ") + " and " + w[w.length - 1] : w[0];
-function matches() {
-  const place = (p, i) => `<li><div><b>${esc(p.name)}</b> <span class="src in">${esc(p.nation)}</span><p>${esc(p.blurb)}</p>${p.why ? `<p class="why">For ${esc(listed(p.why))}</p>` : ""}</div></li>`;
-  const [first, ...rest] = T.together;
+const money = n => "£" + Math.round(n / 1000) + ",000";
+function facts(p) {
+  if (!p.price) return "";
+  const home = p.price_kind === "semi" ? "Typical semi" : "Average home";
+  return `<p class="src">${home} about ${money(p.price)}${p.leave == null ? "" : `. ${Math.round(p.leave)}% voted Leave`}.</p>`;
+}
+// One set of results. The current set can be changed by ruling places out; earlier ones are kept as they were.
+function resultSet(r, live) {
+  const out = p => live ? `<button class="quiet out" data-out="${p.id}">Rule out ${esc(p.name)}</button>` : "";
+  const why = p => p.why ? `<p class="why">For ${esc(listed(p.why))}</p>` : "";
+  const ranks = p => p.ranks ? `<p class="src">${esc(S.me)}'s number ${p.ranks[S.player]}, ${esc(S.partner)}'s number ${p.ranks[3 - S.player]}</p>` : "";
+  const place = shared => p => `<li><div><b>${esc(p.name)}</b> <span class="src in">${esc(p.nation)}</span><p>${esc(p.blurb)}</p>${why(p)}${facts(p)}${shared ? ranks(p) : ""}${out(p)}</div></li>`;
+  const [first, ...rest] = r.together;
+  return `${first ? `<div class="centre stack"><div class="round">Your best match together</div><h1>${esc(first.name)}, ${esc(first.nation)}</h1>
+      <div><p>${esc(first.blurb)}</p>${why(first)}${facts(first)}${ranks(first)}${out(first)}</div></div>
+      ${rest.length ? `<h2>Also good for you both</h2><ol class="places" start="2">${rest.map(place(true)).join("")}</ol>` : ""}`
+      : `<h1>No match</h1><p>Either you both passed on everything or every place is ruled out.</p>`}
+    ${[[true, r.my_top], [false, r.partner_top]].map(([m, l]) => `<h2 class="own">${chip(m)} Top five</h2><ol class="places">${l.map(place(false)).join("") || "<p>Nothing to show</p>"}</ol>`).join("")}`;
+}
+const versionName = n => n === 1 ? "the original matches" : "version " + n;
+function matches(keep) {
+  const y = keep ? scrollY : 0, l = T.limits || {}, gone = T.ruled_out || [];
+  const rules = [l.price ? `a typical price over ${money(l.price)}` : "", l.leave ? `places where ${+l.leave}% or more voted Leave` : ""].filter(Boolean);
   show(`${bar(`<button id="back">Main game</button>`)}<div class="stack">${rings(1, 1, 16)}
-    ${first ? `<div class="centre stack"><div class="round">Your best match together</div><h1>${esc(first.name)}, ${esc(first.nation)}</h1>
-      <p>${esc(first.blurb)}</p>${first.why ? `<p class="why">For ${esc(listed(first.why))}</p>` : ""}</div>
-      <h2>Also good for you both</h2><ol class="places" start="2">${rest.map(place).join("")}</ol>` : `<h1>No match, as you both passed on everything</h1>`}
-    ${[[true, T.my_top], [false, T.partner_top]].map(([m, l]) => `<h2 class="own">${chip(m)} Top five</h2><ol class="places">${l.map(place).join("") || "<p>Passed on everything</p>"}</ol>`).join("")}
-    <p>County profiles are rough judgements, just for fun. Visit before you pack.</p>
-    <button class="main" id="cmp">Compare your answers</button></div>`);
+    ${T.version > 1 ? `<div class="round centre">Version ${T.version}</div>` : ""}
+    ${resultSet(T, true)}
+    <p class="err" role="alert"></p>
+    ${rules.length || gone.length ? `<div class="final"><h2>Left out</h2>${rules.length ? `<p>Anywhere with ${esc(rules.join(", and "))}.</p>` : ""}
+      ${gone.map(g => `<div class="gone"><span>${esc(g.name)}</span><button class="quiet" data-back="${g.id}">Put back</button></div>`).join("")}</div>` : ""}
+    <button class="main" id="cmp">Compare your answers</button>
+    ${(T.earlier || []).map(v => `<button class="quiet" data-v="${v.version}">See ${versionName(v.version)}</button>`).join("")}
+    <p>Prices: UK House Price Index semi-detached average and Ireland's CSO average for all homes, both to October 2026. Leave votes: official 2016 count. Older counties use the figures for their modern council area. Everything else is a rough judgement, just for fun.</p></div>`);
+  if (y) scrollTo(0, y);
   bindBar();
   on("#back", home);
   on("#cmp", () => tCompare(0));
+  const rule = (id, out) => act(async () => { await rpc("t_rule_out", { p_token: token, p_place: id, p_out: out }); await load(); matches(true); });
+  on("[data-out]", b => rule(+b.dataset.out, true));
+  on("[data-back]", b => rule(+b.dataset.back, false));
+  on("[data-v]", b => earlier(T.earlier.find(v => v.version === +b.dataset.v)));
+}
+function earlier(v) {
+  show(`${bar(`<button id="back">Latest matches</button>`)}<div class="stack">
+    <div class="round centre">${v.version === 1 ? "Original matches" : "Version " + v.version}</div>${resultSet(v, false)}
+    <button class="main" id="latest">Back to the latest matches</button></div>`);
+  bindBar();
+  on("#back", () => matches());
+  on("#latest", () => matches());
 }
 function tCompare(i) {
   const sections = [...new Set(T.questions.map(q => q.section))], next = sections[i + 1];
@@ -296,7 +333,7 @@ function tCompare(i) {
     ${answers(T.questions.filter(q => q.section === sections[i]))}
     <button class="main" id="next">${next ? "Next: " + esc(next) : "Back to your matches"}</button></div>`);
   bindBar();
-  on("#back", matches);
+  on("#back", () => matches());
   on("#next", () => next ? tCompare(i + 1) : matches());
 }
 
