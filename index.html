@@ -281,7 +281,7 @@ const listed = w => w.length > 1 ? w.slice(0, -1).join(", ") + " and " + w[w.len
 const money = n => "£" + Math.round(n / 1000) + ",000";
 function facts(p) {
   if (!p.price) return "";
-  const home = { semi: "Typical semi", plot: "Three-bed with a big plot, estimated", all: "Average home" }[p.price_kind];
+  const home = p.price_kind === "semi" ? "Typical semi" : "Average home";
   return `<p class="src">${home} about ${money(p.price)}${p.leave == null ? "" : `. ${Math.round(p.leave)}% voted Leave`}.</p>`;
 }
 // One set of results. The current set can be changed by ruling places out; earlier ones are kept as they were.
@@ -300,7 +300,7 @@ function resultSet(r, live) {
 const versionName = n => n === 1 ? "the original matches" : "version " + n;
 function matches(keep) {
   const y = keep ? scrollY : 0, l = T.limits || {}, gone = T.ruled_out || [];
-  const rules = [l.price ? l.plot ? `an estimated price over ${money(l.price)} for a three-bed on a ${l.plot} plot` : `a typical price over ${money(l.price)}` : "", l.leave ? `places where ${+l.leave}% or more voted Leave` : ""].filter(Boolean);
+  const rules = [l.price ? `a typical price over ${money(l.price)}` : "", l.leave ? `places where ${+l.leave}% or more voted Leave` : ""].filter(Boolean);
   show(`${bar(`<button id="back">Main game</button>`)}<div class="stack">${rings(1, 1, 16)}
     ${T.version > 1 ? `<div class="round centre">Version ${T.version}</div>` : ""}
     ${resultSet(T, true)}
@@ -309,8 +309,7 @@ function matches(keep) {
       ${gone.map(g => `<div class="gone"><span>${esc(g.name)}</span><button class="quiet" data-back="${g.id}">Put back</button></div>`).join("")}</div>` : ""}
     <button class="main" id="cmp">Compare your answers</button>
     ${(T.earlier || []).map(v => `<button class="quiet" data-v="${v.version}">See ${versionName(v.version)}</button>`).join("")}
-    <p>${l.plot ? "Prices are estimates, not valuations. They start from the UK House Price Index detached average and Ireland's CSO average for all homes, both to October 2026, with an allowance added for the plot. City-only areas are left out, as big plots are scarce there."
-      : "Prices: UK House Price Index semi-detached average and Ireland's CSO average for all homes, both to October 2026."} Leave votes: official 2016 count. Older counties use the figures for their modern council area. Everything else is a rough judgement, just for fun.</p></div>`);
+    <p>Prices: UK House Price Index semi-detached average and Ireland's CSO average for all homes, both to October 2026. Leave votes: official 2016 count. Older counties use the figures for their modern council area. Everything else is a rough judgement, just for fun.</p></div>`);
   if (y) scrollTo(0, y);
   bindBar();
   on("#back", home);
